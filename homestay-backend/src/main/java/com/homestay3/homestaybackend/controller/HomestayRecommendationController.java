@@ -4,6 +4,7 @@ import com.homestay3.homestaybackend.dto.HomestaySummaryDTO;
 import com.homestay3.homestaybackend.dto.PagedResponse;
 import com.homestay3.homestaybackend.dto.UserRecommendationRequest;
 import com.homestay3.homestaybackend.service.HomestayRecommendationService;
+import com.homestay3.homestaybackend.service.PythonCfClient;
 import com.homestay3.homestaybackend.util.UserUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -15,7 +16,10 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
  * 民宿推荐控制器
@@ -27,9 +31,13 @@ import java.util.List;
 public class HomestayRecommendationController {
 
     private final HomestayRecommendationService recommendationService;
+    private final PythonCfClient pythonCfClient;
+
     @Autowired
-    public HomestayRecommendationController(HomestayRecommendationService recommendationService) {
+    public HomestayRecommendationController(HomestayRecommendationService recommendationService,
+                                             PythonCfClient pythonCfClient) {
         this.recommendationService = recommendationService;
+        this.pythonCfClient = pythonCfClient;
     }
 
     /**
@@ -204,4 +212,115 @@ public class HomestayRecommendationController {
         }
     }
 
-} 
+    // ── 协同过滤 (CF) 推荐接口 ───────────────────────────────────
+
+    /**
+     * 获取 CF 个性化推荐（Python Item-based CF）
+     *
+     * GET /api/recommendations/cf/personalized/me?top_n=10
+     *
+     * Python CF 服务不可用时自动降级到 Java 推荐引擎。
+     */
+    @GetMapping("/cf/personalized/me")
+    public ResponseEntity<?> getCfPersonalized(Authentication authentication,
+                                               @RequestParam(defaultValue = "10") int topN) {
+        try {
+            Long userId = UserUtil.getCurrentUserId(authentication);
+
+            PythonCfClient.CfRecommendationResponse cfResult = pythonCfClient.getRecommendations(userId, topN);
+
+            if (cfResult.getTotal() > 0) {
+                return ResponseEntity.ok(Map.of(
+                        "source", "python-cf",
+                        "user_id", userId,
+                        "top_n", topN,
+                        "elapsed_ms", cfResult.getElapsedMs(),
+                        "recommendations", cfResult.getRecommendations()
+                ));
+            }
+
+            // Fallback to Java recommendation engine
+            log.info("Python CF unavailable, falling back to Java engine for user {}", userId);
+            List<HomestaySummaryDTO> fallback = recommendationService.getPersonalizedRecommendations(userId, topN);
+            return ResponseEntity.ok(Map.of(
+                    "source", "java-fallback",
+                    "user_id", userId,
+                    "top_n", topN,
+                    "recommendations", fallback
+            ));
+
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        } catch (Exception e) {
+            log.error("CF personalized recommendation failed", e);
+            return ResponseEntity.internalServerError().build();
+        }
+    }
+
+    /**
+     * 获取 CF 热门推荐（实验基线）
+     */
+    @GetMapping("/cf/popular")
+    public ResponseEntity<?> getCfPopular(@RequestParam(defaultValue = "10") int topN) {
+        try {
+            PythonCfClient.CfRecommendationResponse cfResult = pythonCfClient.getPopular(topN);
+
+            if (cfResult.getTotal() > 0) {
+                return ResponseEntity.ok(cfResult);
+            }
+
+            // Fallback
+            List<HomestaySummaryDTO> fallback = recommendationService.getPopularHomestays(topN);
+            return ResponseEntity.ok(Map.of(
+                    "source", "java-fallback",
+                    "top_n", topN,
+                    "recommendations", fallback
+            ));
+        } catch (Exception e) {
+            log.error("CF popular recommendation failed", e);
+            return ResponseEntity.internalServerError().build();
+        }
+    }
+
+    /**
+     * 获取 CF 相似房源
+     */
+    @GetMapping("/cf/similar/{homestayId}")
+    public ResponseEntity<?> getCfSimilar(@PathVariable Long homestayId,
+                                          @RequestParam(defaultValue = "5") int topN) {
+        try {
+            PythonCfClient.CfRecommendationResponse cfResult = pythonCfClient.getSimilar(homestayId, topN);
+            return ResponseEntity.ok(cfResult);
+        } catch (Exception e) {
+            log.error("CF similar failed for homestay {}", homestayId, e);
+            return ResponseEntity.internalServerError().build();
+        }
+    }
+
+    /**
+     * 获取 CF 实验评估指标（用于论文第 6 章）
+     */
+    @GetMapping("/cf/evaluate")
+    public ResponseEntity<?> getCfEvaluation() {
+        try {
+            PythonCfClient.CfEvaluateResponse eval = pythonCfClient.getEvaluation();
+            return ResponseEntity.ok(eval);
+        } catch (Exception e) {
+            log.error("CF evaluation failed", e);
+            return ResponseEntity.internalServerError().build();
+        }
+    }
+
+    /**
+     * 检查 Python CF 服务健康状态
+     */
+    @GetMapping("/cf/health")
+    public ResponseEntity<?> getCfHealth() {
+        boolean available = pythonCfClient.isAvailable();
+        return ResponseEntity.ok(Map.of(
+                "python_cf_available", available,
+                "service_url", "http://localhost:5000"
+        ));
+    }
+
+}

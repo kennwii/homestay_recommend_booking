@@ -17,6 +17,8 @@ Thumbs.db
 .env.*
 !.env.example
 vite.config.ts.timestamp-*
+vite.config.js
+vite.config.d.ts
 *.tsbuildinfo
 
 # --- 后端 (Maven/Spring Boot) ---
@@ -69,6 +71,7 @@ QWEN.md
 
 # --- 其他冗余 ---
 homestay-backend/HELP.md
+homestay-backend/docs/HELP.md
 homestay-backend/generate_test_data.py
 homestay-backend/update_test_data.py
 homestay-backend/seed_homestays.sql
