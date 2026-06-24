@@ -101,7 +101,12 @@ public interface HomestayRepository extends JpaRepository<Homestay, Long>, JpaSp
      * @return 房源列表
      */
     List<Homestay> findTop500ByStatusOrderByCreatedAtDesc(HomestayStatus status);
-    
+
+    /**
+     * 根据状态查找前2000条房源并按创建时间倒序排列（用于热门/推荐计算，避免全量扫描）
+     */
+    List<Homestay> findTop2000ByStatusOrderByCreatedAtDesc(HomestayStatus status);
+
     /**
      * 根据省份、城市和状态查找房源
      * @param provinceCode 省份代码

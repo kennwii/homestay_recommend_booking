@@ -70,7 +70,8 @@ public class HomestayRecommendationServiceImpl implements HomestayRecommendation
     public List<HomestaySummaryDTO> getPopularHomestays(int limit) {
         log.info("计算热门民宿推荐，数量限制: {}", limit);
 
-        List<Homestay> allHomestays = homestayRepository.findByStatusOrderByCreatedAtDesc(HomestayStatus.ACTIVE);
+        // 取最新2000条避免全表扫描（56K+数据量下必须限流）
+        List<Homestay> allHomestays = homestayRepository.findTop2000ByStatusOrderByCreatedAtDesc(HomestayStatus.ACTIVE);
 
         // 热门算法：优先选择有预订历史的房源
         List<PopularityScore> scores = allHomestays.stream()
@@ -84,6 +85,16 @@ public class HomestayRecommendationServiceImpl implements HomestayRecommendation
                 .map(this::calculatePopularityScore)
                 .sorted((a, b) -> Double.compare(b.getScore(), a.getScore()))
                 .collect(Collectors.toList());
+
+        // 无订单/评价数据时，回退到按创建时间取最新房源
+        if (scores.isEmpty()) {
+            log.info("热门算法无有效数据（无预订/评分），回退到最新房源");
+            return allHomestays.stream()
+                    .limit(limit)
+                    .map(h -> convertToSummaryDTO(h))
+                    .filter(Objects::nonNull)
+                    .collect(Collectors.toList());
+        }
 
         // 热门算法专用多样化：确保包含不同价格层次
         List<PopularityScore> diversified = diversifyHotResults(scores, limit);
@@ -129,8 +140,9 @@ public class HomestayRecommendationServiceImpl implements HomestayRecommendation
     public List<HomestaySummaryDTO> getRecommendedHomestays(int limit) {
         log.info("计算推荐民宿，数量限制: {}", limit);
 
-        List<Homestay> allHomestays = homestayRepository.findByStatusOrderByCreatedAtDesc(HomestayStatus.ACTIVE);
-        log.info("从数据库查询到的ACTIVE状态民宿总数: {}", allHomestays.size());
+        // 取最新2000条避免全表扫描（56K+数据量下必须限流）
+        List<Homestay> allHomestays = homestayRepository.findTop2000ByStatusOrderByCreatedAtDesc(HomestayStatus.ACTIVE);
+        log.info("从数据库查询到的ACTIVE状态民宿总数（Top2000）: {}", allHomestays.size());
 
         // 第一轮：使用更合理的过滤条件
         List<RecommendationScore> strictResults = allHomestays.stream()
