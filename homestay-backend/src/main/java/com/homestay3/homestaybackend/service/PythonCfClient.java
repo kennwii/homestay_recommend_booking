@@ -125,7 +125,7 @@ public class PythonCfClient {
             if (raw == null) {
                 return CfRecommendationResponse.empty();
             }
-            return objectMapper.convertValue(raw, CfRecommendationResponse.empty().getClass());
+            return objectMapper.convertValue(raw, CfRecommendationResponse.class);
         } catch (Exception e) {
             log.error("Error calling Python CF similar: {}", e.getMessage());
             return CfRecommendationResponse.empty();
